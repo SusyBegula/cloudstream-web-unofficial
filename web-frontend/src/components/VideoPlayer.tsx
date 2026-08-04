@@ -14,6 +14,7 @@ import {
   SkipBack,
   ArrowLeft,
   Star,
+  Gauge,
 } from 'lucide-react';
 import type { ExtractorLinkDto, PlayableStreamDto, SubtitleFileDto } from '../api/types';
 
@@ -21,6 +22,15 @@ import type { ExtractorLinkDto, PlayableStreamDto, SubtitleFileDto } from '../ap
 // at the new position — otherwise every tick of a drag across untranscoded territory would fire
 // its own resolve + ffmpeg restart.
 const SEEK_DEBOUNCE_MS = 400;
+
+const PLAYBACK_RATE_STORAGE_KEY = 'cs-web-playback-rate';
+const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+// Persisted across videos/sessions so a chosen speed stays applied until the user changes it again.
+const loadStoredPlaybackRate = (): number => {
+  const stored = Number(localStorage.getItem(PLAYBACK_RATE_STORAGE_KEY));
+  return PLAYBACK_RATES.includes(stored) ? stored : 1;
+};
 
 interface VideoPlayerProps {
   streamInfo: PlayableStreamDto | null;
@@ -77,7 +87,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [showControls, setShowControls] = useState<boolean>(true);
   const [showQualityMenu, setShowQualityMenu] = useState<boolean>(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState<boolean>(false);
+  const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
   const [selectedSubtitle, setSelectedSubtitle] = useState<SubtitleFileDto | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(loadStoredPlaybackRate);
 
   // Virtual timeline for transcoded streams: the growing HLS playlist only knows about the
   // portion transcoded so far, so we track the *real* total duration and the offset the
@@ -147,6 +159,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         video.currentTime = startPositionMs / 1000;
       }
       isInitialLoadRef.current = false;
+      // A new source resets playbackRate on some browsers — reapply the remembered speed.
+      video.playbackRate = playbackRate;
     };
 
     // Only our own transcoder produces a growing "event" playlist — every other HLS source
@@ -330,6 +344,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     if (!video) return;
     video.muted = !isMuted;
     setIsMuted(!isMuted);
+  };
+
+  // Applies immediately and is remembered for every video going forward, until changed again.
+  const handleSetPlaybackRate = (rate: number) => {
+    const video = videoRef.current;
+    if (video) video.playbackRate = rate;
+    setPlaybackRate(rate);
+    localStorage.setItem(PLAYBACK_RATE_STORAGE_KEY, String(rate));
+    setShowSpeedMenu(false);
   };
 
   const toggleFullscreen = () => {
@@ -537,6 +560,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   onClick={() => {
                     setShowSubtitleMenu(!showSubtitleMenu);
                     setShowQualityMenu(false);
+                    setShowSpeedMenu(false);
                   }}
                   title="Subtitles"
                   style={{ color: selectedSubtitle ? 'var(--accent-cyan)' : 'inherit' }}
@@ -600,6 +624,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                   onClick={() => {
                     setShowQualityMenu(!showQualityMenu);
                     setShowSubtitleMenu(false);
+                    setShowSpeedMenu(false);
                   }}
                   style={{ padding: '6px 14px', fontSize: '0.85rem' }}
                 >
@@ -677,6 +702,54 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 )}
               </div>
             )}
+
+            {/* Playback Speed Selector */}
+            <div style={{ position: 'relative' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowSpeedMenu(!showSpeedMenu);
+                  setShowQualityMenu(false);
+                  setShowSubtitleMenu(false);
+                }}
+                title="Playback speed"
+                style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+              >
+                <Gauge size={16} />
+                <span>{playbackRate}x</span>
+              </button>
+
+              {showSpeedMenu && (
+                <div
+                  className="glass-panel"
+                  style={{
+                    position: 'absolute',
+                    bottom: '50px',
+                    right: 0,
+                    width: '120px',
+                    padding: '8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    zIndex: 100,
+                  }}
+                >
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', padding: '4px 8px' }}>
+                    SPEED
+                  </div>
+                  {PLAYBACK_RATES.map((rate) => (
+                    <button
+                      key={rate}
+                      className={`btn btn-secondary ${playbackRate === rate ? 'btn-primary' : ''}`}
+                      style={{ justifyContent: 'flex-start', padding: '6px 12px', fontSize: '0.85rem' }}
+                      onClick={() => handleSetPlaybackRate(rate)}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button className="btn btn-secondary btn-icon" onClick={toggleFullscreen} title="Fullscreen">
               {isFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}

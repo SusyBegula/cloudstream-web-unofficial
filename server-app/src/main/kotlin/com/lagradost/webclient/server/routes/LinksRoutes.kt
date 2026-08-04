@@ -7,9 +7,15 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 private val wsJson = Json { encodeDefaults = true }
+
+// Some third-party provider sources hang indefinitely on a single slow/dead extractor instead of
+// failing — without a ceiling here, that stalls "done" forever and the client spinner never clears.
+// Links/subtitles already found via the callbacks below are kept regardless of the timeout.
+private const val LOAD_LINKS_TIMEOUT_MS = 45_000L
 
 /** Streams resolved ExtractorLinks/subtitles to the browser as MainAPI.loadLinks discovers them. */
 fun Route.linksRoutes() {
@@ -27,12 +33,14 @@ fun Route.linksRoutes() {
         val events = Channel<LinkEventDto>(Channel.UNLIMITED)
         val job = launch {
             try {
-                provider.loadLinks(
-                    data,
-                    false,
-                    subtitleCallback = { events.trySend(LinkEventDto(kind = "subtitle", subtitle = it.toDto())) },
-                    callback = { events.trySend(LinkEventDto(kind = "link", link = it.toDto())) },
-                )
+                withTimeoutOrNull(LOAD_LINKS_TIMEOUT_MS) {
+                    provider.loadLinks(
+                        data,
+                        false,
+                        subtitleCallback = { events.trySend(LinkEventDto(kind = "subtitle", subtitle = it.toDto())) },
+                        callback = { events.trySend(LinkEventDto(kind = "link", link = it.toDto())) },
+                    )
+                }
             } catch (e: Exception) {
                 events.trySend(LinkEventDto(kind = "error", message = e.message))
             } finally {
